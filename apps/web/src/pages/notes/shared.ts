@@ -32,7 +32,7 @@ export const statusLabel = (s: string, excluded?: boolean) => {
   if (excluded && s === 'SCHEDULED') return t('Sans bot');
   return ({
     SCHEDULED: t('Programmé'), JOINING: t('Le bot rejoint'), IN_CALL: t('En cours'), PROCESSING: t('Notes en cours'),
-    DONE: t('Notes envoyées'), FAILED: t('Sans notes'), CANCELLED: t('Annulé'),
+    DONE: t('Notes envoyées'), FAILED: t('Sans notes'), CANCELLED: t('Annulé'), UNRECORDED: t('Sans transcription'),
   } as Record<string, string>)[s] ?? s;
 };
 

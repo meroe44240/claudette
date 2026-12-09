@@ -172,37 +172,25 @@ async function runAlloSync(): Promise<void> {
   }
 }
 
-// ─── DRIVE TRANSCRIPT SCAN ──────────────────────────
+// ─── MEET TRANSCRIPTS ───────────────────────────────
 
-async function runDriveTranscriptScan(): Promise<void> {
+// Transcriptions Google Meet des RDV (pièce jointe de l'événement, sinon Drive de la personne).
+let meetTranscriptsRunning = false;
+async function runMeetTranscriptsJob(): Promise<void> {
+  if (meetTranscriptsRunning) return;
+  meetTranscriptsRunning = true;
   try {
-    const { default: prisma } = await import('../lib/db.js');
-
-    // Find all users with google_docs watch configured
-    const watchConfigs = await prisma.integrationConfig.findMany({
-      where: { provider: 'google_docs', enabled: true },
-      select: { userId: true, config: true },
-    });
-
-    if (watchConfigs.length === 0) return;
-
-    const { scanDriveFolder } = await import('../modules/transcripts/transcript.service.js');
-
-    for (const cfg of watchConfigs) {
-      const folderId = (cfg.config as any)?.folderId;
-      if (!folderId) continue;
-
-      try {
-        const result = await scanDriveFolder(cfg.userId);
-        if ('processed' in result && result.processed > 0) {
-          console.log(`[Cron] Drive transcript scan: ${result.message} (user ${cfg.userId})`);
-        }
-      } catch (err: any) {
-        console.error(`[Cron] Drive transcript scan failed for user ${cfg.userId}:`, err.message);
-      }
+    const { syncMeetTranscripts, fillMissingSummaries } = await import('../modules/transcripts/meet-transcripts.service.js');
+    const r = await syncMeetTranscripts();
+    if (r.found.length || r.none.length || r.noteCallsClosed || r.errors.length) {
+      console.log(`[Cron] Meet transcripts: ${r.found.length} found, ${r.none.length} without transcript, ${r.waiting} waiting, ${r.noteCallsClosed} Notes calls closed, ${r.errors.length} errors`);
+      for (const e of r.errors.slice(0, 5)) console.warn(`[Cron] Meet transcripts error: ${e}`);
     }
+    await fillMissingSummaries();
   } catch (error) {
-    console.error('[Cron] Error in Drive transcript scan:', error);
+    console.error('[Cron] Error in Meet transcripts:', error);
+  } finally {
+    meetTranscriptsRunning = false;
   }
 }
 
@@ -411,9 +399,10 @@ export function startCronJobs(): void {
   const emailAutoCreateInterval = setInterval(runEmailAutoCreate, 15 * 60 * 1000);
   intervals.push(emailAutoCreateInterval);
 
-  // Drive transcript scan every 15 minutes
-  const driveTranscriptInterval = setInterval(runDriveTranscriptScan, 15 * 60 * 1000);
-  intervals.push(driveTranscriptInterval);
+  // Meet transcripts every hour (+ 10 min after startup)
+  const meetTranscriptsInterval = setInterval(runMeetTranscriptsJob, 60 * 60 * 1000);
+  intervals.push(meetTranscriptsInterval);
+  setTimeout(runMeetTranscriptsJob, 10 * 60 * 1000).unref();
 
   // Allo auto-sync every 10 minutes
   const alloSyncInterval = setInterval(runAlloSync, 10 * 60 * 1000);
@@ -480,7 +469,7 @@ export function startCronJobs(): void {
   console.log('  - Calendar watcher + attendee reading (AI): every 15 minutes');
   console.log('  - Pipeline AI analysis: every 60 minutes');
   console.log('  - Email auto-create: every 15 minutes (perso → candidat, pro → client)');
-  console.log('  - Drive transcript scan: every 15 minutes (new transcripts/CR)');
+  console.log('  - Meet transcripts: every hour (event attachment, then Drive; none after 24 h)');
   console.log('  - Allo auto-sync: every 10 minutes (calls + transcripts)');
   console.log('  - Calendar watcher: every 15 minutes (Mon-Fri 8h-19h Paris, classify events)');
   console.log('  - Calendar push notifications: registered at startup, renewed every 6h');
