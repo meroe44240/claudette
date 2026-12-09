@@ -3,6 +3,7 @@ import prisma from '../../lib/db.js';
 import { AppError } from '../../lib/errors.js';
 import * as notificationService from '../notifications/notification.service.js';
 import * as callSummaryService from '../ai/call-summary.service.js';
+import { toE164, userLines, answeredByFromAllo, ownerOfLine } from './allo-calls.js';
 
 // ─── TYPES ──────────────────────────────────────────
 
@@ -18,6 +19,8 @@ interface AlloWebhookPayload {
   alloSummary?: string;     // Allo AI-generated summary (markdown)
   timestamp: string;
   userId?: string;          // Allo user id (maps to recruiter)
+  userEmail?: string;       // e-mail Allo de la personne qui a passé ou pris l'appel
+  alloResult?: string;      // issue donnée par Allo (ANSWERED, VOICEMAIL, CLOSED…)
   metadata?: Record<string, unknown>;
 }
 
@@ -343,6 +346,58 @@ async function autoCreateContact(
   }
 }
 
+// ─── RATTACHEMENT D'UN APPEL ───────────────────────
+
+/** Issue de l'appel et auteur côté Allo, enregistrés sur l'activité. */
+function issueAppel(payload: AlloWebhookPayload) {
+  const answeredBy = answeredByFromAllo(payload.direction, payload.alloResult);
+  return {
+    ...(payload.alloResult ? { alloResult: payload.alloResult } : {}),
+    ...(answeredBy ? { answeredBy } : {}),
+    ...(payload.userEmail ? { alloUserEmail: payload.userEmail.toLowerCase() } : {}),
+  };
+}
+
+/**
+ * Utilisateur Propium à qui revient l'appel, dans l'ordre :
+ *  1. la personne qui a passé ou pris l'appel selon Allo (e-mail) ;
+ *  2. le propriétaire de la ligne synchronisée (synchro par ligne) ;
+ *  3. l'identifiant Allo enregistré dans la configuration ;
+ *  4. la ligne Allo de l'appel, comparée en E.164.
+ * Sinon personne : l'appel n'est jamais attribué au hasard.
+ */
+async function resolveRecruiter(payload: AlloWebhookPayload, overrideRecruiterId?: string): Promise<string | null> {
+  if (payload.userEmail) {
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: payload.userEmail.trim(), mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (user) return user.id;
+  }
+  if (overrideRecruiterId) return overrideRecruiterId;
+
+  if (payload.userId) {
+    const config = await prisma.integrationConfig.findFirst({
+      where: { provider: 'allo', enabled: true, config: { path: ['alloUserId'], equals: payload.userId } },
+      select: { userId: true },
+    });
+    if (config) return config.userId;
+  }
+
+  const line = payload.direction === 'inbound' ? payload.to : payload.from;
+  if (line) {
+    const configs = await prisma.integrationConfig.findMany({
+      where: { provider: 'allo', enabled: true },
+      select: { userId: true, config: true },
+    });
+    const owner = ownerOfLine(line, configs);
+    if (owner) return owner;
+  }
+
+  console.warn(`[Allo] Appel ${payload.callId} sur la ligne ${toE164(line)} : aucun utilisateur Propium ne correspond.`);
+  return null;
+}
+
 // ─── WEBHOOK PROCESSING ────────────────────────────
 
 /**
@@ -354,6 +409,7 @@ export async function processAlloWebhook(
   payload: AlloWebhookPayload,
   alloContactMap?: Map<string, AlloContact>,
   overrideRecruiterId?: string,
+  opts: { quiet?: boolean } = {},
 ) {
   // SMS entrants/sortants Allo → traités séparément (fil Messages)
   if (payload.event === 'SMS_RECEIVED' || payload.event === 'SMS_SENT') {
@@ -369,47 +425,19 @@ export async function processAlloWebhook(
   const externalPhone = payload.direction === 'inbound' ? payload.from : payload.to;
   let match = await matchPhoneNumber(externalPhone);
 
-  // Find the recruiter user linked to this Allo user
-  let recruiterId: string | null = overrideRecruiterId || null;
-
-  // If override provided, skip lookup
-  if (!recruiterId && payload.userId) {
-    const config = await prisma.integrationConfig.findFirst({
-      where: {
-        provider: 'allo',
-        enabled: true,
-        config: { path: ['alloUserId'], equals: payload.userId },
-      },
+  // Appel déjà enregistré (webhook rejoué, synchro concurrente) : on ne le recrée pas.
+  if (payload.callId && payload.callId !== 'unknown') {
+    const deja = await prisma.activite.findFirst({
+      where: { source: 'ALLO', type: 'APPEL', metadata: { path: ['callId'], equals: payload.callId } },
+      select: { id: true },
     });
-    if (config) recruiterId = config.userId;
+    if (deja) return { processed: false, reason: 'already_synced', activiteId: deja.id };
   }
 
-  // If no recruiter found, try matching by allo_number from the call itself
-  if (!recruiterId) {
-    const alloNumber = payload.direction === 'inbound' ? payload.to : payload.from;
-    if (alloNumber) {
-      const normNum = normalisePhone(alloNumber);
-      const configs = await prisma.integrationConfig.findMany({
-        where: { provider: 'allo', enabled: true },
-      });
-      const matched = configs.find((c: any) => {
-        const cfgNum = (c.config as any)?.alloNumber;
-        return cfgNum && normalisePhone(cfgNum) === normNum;
-      });
-      if (matched) recruiterId = matched.userId;
-    }
-  }
+  const recruiterId = await resolveRecruiter(payload, overrideRecruiterId);
 
-  // Last resort: find any user with allo integration
-  if (!recruiterId) {
-    const anyConfig = await prisma.integrationConfig.findFirst({
-      where: { provider: 'allo', enabled: true },
-    });
-    if (anyConfig) recruiterId = anyConfig.userId;
-  }
-
-  // Auto-create contact if not found in DB
-  if (!match) {
+  // Auto-create contact if not found in DB (pas en rattrapage silencieux)
+  if (!match && !opts.quiet) {
     const alloContact = alloContactMap?.get(normalisePhone(externalPhone));
     match = await autoCreateContact(externalPhone, alloContact, recruiterId);
   }
@@ -445,12 +473,13 @@ export async function processAlloWebhook(
           matched: false,
           unidentifiedPhone: externalPhone,
           callStartedAt: payload.timestamp || undefined,
+          ...issueAppel(payload),
         },
       },
     });
 
     // Create TASK for recruiter to identify the contact
-    if (recruiterId) {
+    if (recruiterId && !opts.quiet) {
       await prisma.activite.create({
         data: {
           type: 'TACHE',
@@ -534,12 +563,13 @@ export async function processAlloWebhook(
         transcript: payload.transcript || undefined,
         matched: true,
         callStartedAt: payload.timestamp || undefined,
+        ...issueAppel(payload),
       },
     },
   });
 
   // Create Notification for the recruiter
-  if (recruiterId) {
+  if (recruiterId && !opts.quiet) {
     await notificationService.create({
       userId: recruiterId,
       type: 'APPEL_ENTRANT',
@@ -593,6 +623,46 @@ export async function processAlloWebhook(
 
 // ─── SYNC ──────────────────────────────────────────
 
+/** Appel renvoyé par GET /v1/api/calls, converti en payload interne. */
+export function payloadFromAlloCall(call: any): AlloWebhookPayload {
+  const callId = call.id || call.callId;
+  const durationSeconds = Math.round((call.length_in_minutes || 0) * 60);
+
+  // Convert Allo transcript array to readable text
+  let transcriptText: string | undefined;
+  if (Array.isArray(call.transcript) && call.transcript.length > 0) {
+    transcriptText = call.transcript
+      .map((t: { source?: string; text?: string }) => {
+        const speaker = t.source === 'USER' ? 'Recruteur' : 'Interlocuteur';
+        return `${speaker}: ${t.text}`;
+      })
+      .join('\n');
+  } else if (typeof call.transcript === 'string' && call.transcript) {
+    transcriptText = call.transcript;
+  }
+
+  // Append Allo AI summary if available
+  if (call.summary) {
+    transcriptText = transcriptText ? `${transcriptText}\n\n--- Résumé Allo ---\n${call.summary}` : call.summary;
+  }
+
+  return {
+    event: 'call.ended',
+    callId,
+    from: call.from_number || call.from,
+    to: call.to_number || call.to,
+    direction: call.type === 'INBOUND' ? 'inbound' : 'outbound',
+    duration: durationSeconds,
+    recordingUrl: call.recording_url || call.recordingUrl,
+    transcript: transcriptText,
+    alloSummary: call.summary || undefined,
+    timestamp: call.start_date || call.timestamp || call.createdAt,
+    userId: call.userId,
+    userEmail: call.user_email || undefined,
+    alloResult: call.result || undefined,
+  };
+}
+
 /**
  * Fetch calls from Allo API, auto-create Candidat/Client, and create activities.
  *
@@ -616,24 +686,28 @@ export async function syncCalls(userId: string) {
     throw new AppError(400, 'Clé API Allo manquante. Veuillez configurer votre intégration.');
   }
 
-  // Get the Allo phone number from config (required by Allo API)
-  const alloNumber = (config.config as any)?.alloNumber;
-  if (!alloNumber) {
+  // Lignes Allo de l'utilisateur (alloNumber + alloNumbers), en E.164
+  const lines = userLines(config.config);
+  // Date plancher : les appels plus anciens ne sont pas importés (rattrapage limité, ex. depuis le 1/11).
+  const sinceRaw = (config.config as any)?.alloSyncSince;
+  const since = sinceRaw ? new Date(sinceRaw) : null;
+  if (lines.length === 0) {
     throw new AppError(400, 'Numéro Allo manquant. Veuillez reconfigurer votre intégration.');
   }
-
-  console.log(`[Allo Sync] Fetching calls for user ${userId}, number ${alloNumber}`);
 
   try {
     // Pre-fetch all Allo contacts for phone-based lookup
     const alloContactMap = await fetchAlloContacts(alloApiKey, alloBaseUrl);
     console.log(`[Allo Sync] Loaded ${alloContactMap.size} Allo contact phone mappings`);
 
+    let synced = 0;
+    let created = { candidats: 0, clients: 0 };
+
+    for (const alloNumber of lines) {
+    console.log(`[Allo Sync] Fetching calls for user ${userId}, number ${alloNumber}`);
     // Fetch calls page by page
     let page = 0;
     let totalPages = 1;
-    let synced = 0;
-    let created = { candidats: 0, clients: 0 };
 
     while (page < totalPages) {
       const url = new URL(`${alloBaseUrl}/v1/api/calls`);
@@ -655,8 +729,12 @@ export async function syncCalls(userId: string) {
       const calls = body.data?.results || body.data || [];
       totalPages = body.data?.metadata?.pagination?.total_pages || 1;
 
+      let toutAvantPlancher = calls.length > 0;
       for (const call of calls) {
         const callId = call.id || call.callId;
+        const debut = call.start_date ? new Date(call.start_date) : null;
+        if (since && debut && debut < since) continue;
+        toutAvantPlancher = false;
         // Check if activity already exists for this callId
         const existing = await prisma.activite.findFirst({
           where: {
@@ -666,46 +744,19 @@ export async function syncCalls(userId: string) {
         });
 
         if (!existing) {
-          const durationSeconds = Math.round((call.length_in_minutes || 0) * 60);
-
-          // Convert Allo transcript array to readable text
-          let transcriptText: string | undefined;
-          if (Array.isArray(call.transcript) && call.transcript.length > 0) {
-            transcriptText = call.transcript
-              .map((t: { source?: string; text?: string }) => {
-                const speaker = t.source === 'USER' ? 'Recruteur' : 'Interlocuteur';
-                return `${speaker}: ${t.text}`;
-              })
-              .join('\n');
-          } else if (typeof call.transcript === 'string' && call.transcript) {
-            transcriptText = call.transcript;
-          }
-
-          // Append Allo AI summary if available
-          if (call.summary) {
-            transcriptText = transcriptText
-              ? `${transcriptText}\n\n--- Résumé Allo ---\n${call.summary}`
-              : call.summary;
-          }
-
-          const result = await processAlloWebhook(
-            {
-              event: 'call.ended',
-              callId,
-              from: call.from_number || call.from,
-              to: call.to_number || call.to,
-              direction: call.type === 'INBOUND' ? 'inbound' : 'outbound',
-              duration: durationSeconds,
-              recordingUrl: call.recording_url || call.recordingUrl,
-              transcript: transcriptText,
-              alloSummary: call.summary || undefined,
-              timestamp: call.start_date || call.timestamp || call.createdAt,
-              userId: call.userId,
-            },
+          let result: unknown;
+          try {
+          result = await processAlloWebhook(
+            payloadFromAlloCall(call),
             alloContactMap,
             userId, // Pass the syncing user's ID to correctly attribute activities
           );
+          } catch (err: any) {
+            if (err?.code === 'P2002') continue; // déjà enregistré par un autre passage
+            throw err;
+          }
 
+          if ((result as { processed?: boolean }).processed === false) continue;
           synced++;
           const ct = (result as { contactType?: string }).contactType;
           if (ct === 'CANDIDAT') created.candidats++;
@@ -714,6 +765,9 @@ export async function syncCalls(userId: string) {
       }
 
       page++;
+      // Allo renvoie les appels du plus récent au plus ancien : une page entière avant la date plancher clôt la ligne.
+      if (since && toutAvantPlancher) break;
+    }
     }
 
     console.log(`[Allo Sync] Synced ${synced} calls. Created: ${created.candidats} candidats, ${created.clients} clients`);
@@ -913,14 +967,6 @@ export async function autoProcessTranscripts(userId: string) {
 }
 
 // ─── SMS (via Allo) ────────────────────────────────
-function toE164(phone: string): string {
-  let e164 = phone.replace(/[\s.\-()]/g, '');
-  if (!e164.startsWith('+')) {
-    if (e164.startsWith('0') && e164.length === 10) e164 = '+33' + e164.slice(1);
-    else e164 = '+' + e164;
-  }
-  return e164;
-}
 
 /**
  * Envoie un SMS via Allo depuis le numéro Allo du recruteur, puis logge
@@ -999,7 +1045,7 @@ export async function processSmsWebhook(payload: any): Promise<{ processed: bool
   if (alloNumber) {
     const configs = await prisma.integrationConfig.findMany({ where: { provider: 'allo' } });
     const owner = configs.find(
-      (c) => (c.config as any)?.alloNumber && normalisePhone((c.config as any).alloNumber) === normalisePhone(alloNumber),
+      (c) => userLines(c.config).includes(toE164(alloNumber)),
     );
     if (owner) recruiterId = owner.userId;
   }

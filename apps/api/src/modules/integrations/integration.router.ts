@@ -148,7 +148,17 @@ export default async function integrationRouter(fastify: FastifyInstance) {
       const { provider } = providerParamSchema.parse(request.params);
       const input = updateConfigSchema.parse(request.body);
 
-      const configValue = input.config as Prisma.InputJsonValue | undefined;
+      // La config envoyée complète l'existante au lieu de l'écraser (ex. enregistrer
+      // la clé Allo depuis l'écran ne doit pas effacer les lignes alloNumber / alloNumbers).
+      const existing = input.config !== undefined
+        ? await prisma.integrationConfig.findUnique({
+            where: { userId_provider: { userId: request.userId, provider } },
+            select: { config: true },
+          })
+        : null;
+      const configValue = input.config !== undefined
+        ? ({ ...((existing?.config as Record<string, unknown>) ?? {}), ...(input.config as Record<string, unknown>) } as Prisma.InputJsonValue)
+        : undefined;
 
       const config = await prisma.integrationConfig.upsert({
         where: {
