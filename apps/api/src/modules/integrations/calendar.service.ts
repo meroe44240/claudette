@@ -5,6 +5,8 @@ import * as notificationService from '../notifications/notification.service.js';
 import { matchEmail } from './gmail.service.js';
 import { notifyNewMeeting, notifyPresentation } from '../announcements/announcement.service.js';
 import { decideMeetingKind, type MeetingKind } from '../meetings/meeting-kind.js';
+import { selfDeclined, workingHoursBetween, CALENDAR_SILENCE_HOURS } from './calendar-alert.js';
+import { sendEmail, renderBrandedEmail, escapeHtml } from '../../lib/mailer.js';
 
 // ─── TYPES ──────────────────────────────────────────
 
@@ -1085,7 +1087,8 @@ async function classifyCalendarEvent(
     googleCreated: typeof item.created === 'string' ? item.created : null,
     meetCode: meetCodeOf(item),
     organizerSelf: !!item.organizer?.self || (!!recruiterEmail && item.organizer?.email === recruiterEmail),
-    cancelled: item.status === 'cancelled',
+    // Invitation refusée par la personne : traitée comme annulée (pas de RDV créé, RDV suivi passé en annulé).
+    cancelled: item.status === 'cancelled' || selfDeclined(item, recruiterEmail),
     noGuests: guests.length === 0,
     phones: phonesOf(item),
   };
@@ -1580,6 +1583,7 @@ export async function resolveEventAttendees(
 
   for (const item of items) {
     if (!item || item.status === 'cancelled' || !(item.attendees || []).length) continue;
+    if (selfDeclined(item, selfEmail)) continue;
     if (opts.onlyUntracked) {
       const tracked = await prisma.activite.findFirst({
         where: { source: 'CALENDAR', metadata: { path: ['googleEventId'], equals: item.id } },
@@ -1731,6 +1735,8 @@ export async function syncCalendarForUser(userId: string): Promise<number> {
       config: {
         ...((fresh?.config as Record<string, any>) || {}),
         calendarSyncAt: runStartedAt.toISOString(),
+        // Dernier passage où Google a renvoyé au moins un événement (sert à l'alerte de silence).
+        ...(items.length > 0 ? { calendarLastItemsAt: runStartedAt.toISOString() } : {}),
         calendarRattrapage: false,
         calendarSyncVersion: CALENDAR_SYNC_VERSION,
       },
@@ -1763,4 +1769,85 @@ export async function runCalendarWatcher(): Promise<void> {
   if (totalCreated > 0) {
     console.log(`[CalendarWatcher] Completed: ${totalCreated} new activit(ies) created`);
   }
+
+  try {
+    await checkCalendarSilence();
+  } catch (err) {
+    console.error('[CalendarWatcher] silence check error:', err);
+  }
+}
+
+/** Destinataire admin de l'alerte, en plus de la personne concernée. */
+const CALENDAR_ALERT_ADMIN = process.env.CALENDAR_ALERT_ADMIN_EMAIL || 'meroe@humanup.io';
+
+/**
+ * Alerte quand l'agenda d'une personne ne renvoie plus rien depuis plus de 24 heures
+ * ouvrées (lundi-vendredi, heure de Paris) alors que son Gmail remonte des e-mails.
+ * Une seule alerte par période de silence : elle repart quand l'agenda renvoie à nouveau.
+ */
+export async function checkCalendarSilence(now: Date = new Date()): Promise<number> {
+  const configs = await prisma.integrationConfig.findMany({
+    where: { provider: { in: ['calendar', 'gmail'] }, enabled: true },
+    orderBy: { provider: 'asc' },
+    select: { id: true, userId: true, config: true },
+  });
+  const users = await prisma.user.findMany({
+    where: { id: { in: Array.from(new Set(configs.map((c) => c.userId))) } },
+    select: { id: true, email: true, prenom: true, nom: true, status: true },
+  });
+  const userById = new Map(users.map((u) => [u.id, u]));
+  const vus = new Set<string>();
+  let alertes = 0;
+  for (const cfg of configs) {
+    if (vus.has(cfg.userId)) continue; // 'calendar' avant 'gmail', comme la synchro
+    vus.add(cfg.userId);
+    const user = userById.get(cfg.userId);
+    if (!user || user.status !== 'ACTIVE') continue;
+    const conf = (cfg.config as Record<string, any>) || {};
+
+    const repere = conf.calendarLastItemsAt || conf.calendarWatchSince;
+    if (!repere) {
+      // Premier passage avec la règle : on part de maintenant.
+      await prisma.integrationConfig.update({
+        where: { id: cfg.id },
+        data: { config: { ...conf, calendarWatchSince: now.toISOString() } },
+      });
+      continue;
+    }
+    const depuis = new Date(repere);
+    if (workingHoursBetween(depuis, now) <= CALENDAR_SILENCE_HOURS) continue;
+    if (conf.calendarAlertSentAt && new Date(conf.calendarAlertSentAt) > depuis) continue; // déjà alerté
+
+    const emailsGmail = await prisma.activite.count({
+      where: { userId: cfg.userId, type: 'EMAIL', source: 'GMAIL', createdAt: { gt: depuis } },
+    });
+    if (emailsGmail === 0) continue; // Gmail inactif aussi : pas l'objet de cette alerte
+
+    const nom = [user.prenom, user.nom].filter(Boolean).join(' ') || user.email || cfg.userId;
+    const depuisTexte = depuis.toLocaleString('en-GB', { timeZone: 'Europe/Paris', dateStyle: 'medium', timeStyle: 'short' });
+    const html = renderBrandedEmail({
+      lang: 'en',
+      title: 'Your calendar is no longer syncing with Propium',
+      bodyHtml: `<p>Propium has not received any event from the Google Calendar of <strong>${escapeHtml(nom)}</strong> since ${escapeHtml(depuisTexte)} (Paris time), while ${emailsGmail} email(s) were synced from Gmail over the same period.</p>
+<p>Meetings in this period are not counted. Check that meetings are created in the Google Calendar connected to Propium (not only in Outlook), then reconnect Google in Settings &gt; Integrations if needed.</p>`,
+      cta: { label: 'Open integrations', href: `${process.env.APP_URL || 'https://ats.propium.co'}/settings/integrations` },
+    });
+    const sujet = `Calendar sync silent for ${nom}`;
+    const destinataires = Array.from(new Set([user.email, CALENDAR_ALERT_ADMIN].filter(Boolean).map((e) => String(e).toLowerCase())));
+    for (const to of destinataires) {
+      try {
+        await sendEmail(to, sujet, html);
+      } catch (err) {
+        console.error(`[CalendarWatcher] silence alert to ${to} failed:`, err);
+      }
+    }
+    const frais = await prisma.integrationConfig.findUnique({ where: { id: cfg.id }, select: { config: true } });
+    await prisma.integrationConfig.update({
+      where: { id: cfg.id },
+      data: { config: { ...((frais?.config as Record<string, any>) || {}), calendarAlertSentAt: now.toISOString() } },
+    });
+    console.log(`[CalendarWatcher] silence alert sent for ${nom} (silent since ${depuis.toISOString()})`);
+    alertes++;
+  }
+  return alertes;
 }
