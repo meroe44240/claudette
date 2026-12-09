@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { meetingKindOf, compteCommeRdvClient, dateComptage, hasInterlocuteurs } from './meeting-kind.js';
+import { meetingKindOf, compteCommeRdvClient, dateComptage, hasInterlocuteurs, decideMeetingKind } from './meeting-kind.js';
 
 const CLIENT_ID = '3f0e7a52-1111-4222-8333-444455556666';
 const start = '2026-10-02T14:00:00.000Z';
@@ -42,5 +42,20 @@ describe('dateComptage', () => {
     const createdAt = new Date('2026-09-28T08:00:00Z');
     expect(dateComptage({ createdAt, metadata: {} })).toEqual(createdAt);
     expect(dateComptage({ createdAt, metadata: { classification: { at: '2026-09-30T10:00:00Z' } } })).toEqual(new Date('2026-09-30T10:00:00Z'));
+  });
+});
+
+describe('decideMeetingKind', () => {
+  it('candidat et client identifiés : présentation', () => {
+    expect(decideMeetingKind({ candidatIdentifie: true, clientIdentifie: true })).toBe('PRESENTATION');
+  });
+  it('candidat seul : interview', () => {
+    expect(decideMeetingKind({ candidatIdentifie: true, clientIdentifie: false })).toBe('INTERVIEW');
+  });
+  it('client seul : RDV client', () => {
+    expect(decideMeetingKind({ candidatIdentifie: false, clientIdentifie: true })).toBe('RDV_CLIENT');
+  });
+  it("ni candidat ni client : à classer, jamais interview par défaut", () => {
+    expect(decideMeetingKind({ candidatIdentifie: false, clientIdentifie: false })).toBe('A_CLASSER');
   });
 });

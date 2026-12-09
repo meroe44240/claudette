@@ -4,7 +4,7 @@ import { AppError } from '../../lib/errors.js';
 import * as notificationService from '../notifications/notification.service.js';
 import { matchEmail } from './gmail.service.js';
 import { notifyNewMeeting, notifyPresentation } from '../announcements/announcement.service.js';
-import type { MeetingKind } from '../meetings/meeting-kind.js';
+import { decideMeetingKind, type MeetingKind } from '../meetings/meeting-kind.js';
 
 // ─── TYPES ──────────────────────────────────────────
 
@@ -1091,10 +1091,6 @@ async function classifyCalendarEvent(
   };
 }
 
-const RE_TITRE_RDV = /\b(rdv|rendez[\s-]?vous)\b/i;
-const RE_TITRE_PRESENTATION = /\b(pr[ée]sentation|prez|entretien|interview)\b/i;
-const RE_TITRE_INDICE = /\b(rdv|rendez[\s-]?vous|pr[ée]sentation|prez|client|prospect|d[ée]couverte|discovery)\b/i;
-
 const jourParis = (d: Date) => d.toLocaleDateString('fr-CA', { timeZone: 'Europe/Paris' });
 
 interface ResolvedCandidat {
@@ -1344,14 +1340,11 @@ async function processClassifiedEvent(
 }
 
 /**
- * Nature d'un événement d'agenda. Un RDV client ou une présentation n'est retenu
- * automatiquement que s'il est clairement identifié ; sinon on pose la question.
- *
- *  - un seul externe, candidat connu                      → INTERVIEW
- *  - candidat identifié + contact client connu            → PRESENTATION (annoncée)
- *  - uniquement des contacts clients connus + titre « RDV » → RDV_CLIENT (annoncé)
- *  - contact client, plusieurs externes ou titre évocateur → A_CLASSER (question en message privé)
- *  - sinon (un externe inconnu, sans indice)              → INTERVIEW, comme avant
+ * Nature d'un événement d'agenda (voir decideMeetingKind) :
+ *  - candidat et contact client identifiés → PRESENTATION (annoncée)
+ *  - candidat seul                         → INTERVIEW
+ *  - contact client seul                   → RDV_CLIENT (annoncé)
+ *  - ni candidat ni client identifié       → A_CLASSER (à classer sur /rdv/classer)
  */
 async function _processClassifiedEventInner(
   classified: ClassifiedEvent,
@@ -1371,26 +1364,10 @@ async function _processClassifiedEventInner(
   const clients = externals.filter((a) => a.role === 'client');
   const clientAtt = clients[0];
 
-  let kind: MeetingKind;
-  let candidat: ResolvedCandidat | null = null;
-
-  if (externals.length === 1 && candidatAtt) {
-    kind = 'INTERVIEW';
-  } else {
-    if (clients.length > 0 || externals.length >= 2) {
-      candidat = await resolveCandidat(classified, clientAtt);
-    }
-    const titreRdv = RE_TITRE_RDV.test(classified.summary) && !RE_TITRE_PRESENTATION.test(classified.summary);
-    if (candidat && clientAtt) {
-      kind = 'PRESENTATION';
-    } else if (!candidat && clients.length > 0 && clients.length === externals.length && titreRdv) {
-      kind = 'RDV_CLIENT';
-    } else if (clients.length > 0 || externals.length >= 2 || RE_TITRE_INDICE.test(classified.summary)) {
-      kind = 'A_CLASSER';
-    } else {
-      kind = 'INTERVIEW';
-    }
-  }
+  // Candidat : invité connu comme candidat, sinon nom exact d'un candidat en cours (titre ou invité).
+  const candidat: ResolvedCandidat | null = await resolveCandidat(classified, clientAtt);
+  const clientIdentifie = clients.some((c) => !!c.entityId);
+  const kind: MeetingKind = decideMeetingKind({ candidatIdentifie: !!candidat, clientIdentifie });
 
   // Linked entity
   let entiteType: 'CANDIDAT' | 'CLIENT' = 'CANDIDAT';

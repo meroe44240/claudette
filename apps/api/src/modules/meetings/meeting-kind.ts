@@ -15,6 +15,20 @@ export type MeetingKind = 'RDV_CLIENT' | 'PRESENTATION' | 'INTERVIEW' | 'AUTRE' 
 
 export const MEETING_KINDS: MeetingKind[] = ['RDV_CLIENT', 'PRESENTATION', 'INTERVIEW', 'AUTRE', 'A_CLASSER'];
 
+/**
+ * Nature d'un événement d'agenda d'après les personnes identifiées :
+ *  - candidat et client identifiés → PRESENTATION
+ *  - candidat seul                 → INTERVIEW
+ *  - client seul                   → RDV_CLIENT
+ *  - ni l'un ni l'autre            → A_CLASSER (jamais INTERVIEW par défaut)
+ */
+export function decideMeetingKind(p: { candidatIdentifie: boolean; clientIdentifie: boolean }): MeetingKind {
+  if (p.candidatIdentifie && p.clientIdentifie) return 'PRESENTATION';
+  if (p.candidatIdentifie) return 'INTERVIEW';
+  if (p.clientIdentifie) return 'RDV_CLIENT';
+  return 'A_CLASSER';
+}
+
 const PLACEHOLDER_ID = '00000000-0000-0000-0000-000000000000';
 const INTERNAL_DOMAINS = ['humanup.io'];
 
