@@ -84,6 +84,7 @@ export const notes: Record<string, string> = {
   'Réunion interne : notes envoyées par email uniquement.': 'Internal meeting: notes sent by email only.',
   'Sans bot': 'No bot',
   'Sans notes': 'No notes',
+  'Sans transcription': 'No transcript',
   'Synchronisation impossible': 'Sync failed',
   'Terminer le call': 'End the call',
   'Terminé': 'Ended',

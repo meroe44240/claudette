@@ -1293,7 +1293,7 @@ model NoteCall {
   brief              String?   @db.Text // contexte chargé (JD, CV, notes, ordre du jour)
   briefDocs          Json      @default("[]") @map("brief_docs") // [{ name, kind, at }]
   excluded           Boolean   @default(false)
-  status             String    @default("SCHEDULED") @db.VarChar(12) // SCHEDULED | JOINING | IN_CALL | PROCESSING | DONE | FAILED | CANCELLED
+  status             String    @default("SCHEDULED") @db.VarChar(12) // SCHEDULED | JOINING | IN_CALL | PROCESSING | DONE | FAILED | CANCELLED | UNRECORDED (sans transcription)
   recallBotId        String?   @map("recall_bot_id") @db.VarChar(100)
   webhookSecret      String    @default(uuid()) @map("webhook_secret") @db.VarChar(64)
   questions          Json      @default("[]") // [{ id, text, dealbreaker, status, answer, manual, trameId }]

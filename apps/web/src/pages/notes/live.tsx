@@ -178,5 +178,5 @@ function fmtClock(s: number) {
 }
 
 function statusText(s: string) {
-  return ({ SCHEDULED: t('Pas encore commencé'), JOINING: t('Le bot rejoint'), PROCESSING: t('Notes en cours'), DONE: t('Terminé'), FAILED: t('Sans notes'), CANCELLED: t('Annulé') } as Record<string, string>)[s] ?? s;
+  return ({ SCHEDULED: t('Pas encore commencé'), JOINING: t('Le bot rejoint'), PROCESSING: t('Notes en cours'), DONE: t('Terminé'), FAILED: t('Sans notes'), CANCELLED: t('Annulé'), UNRECORDED: t('Sans transcription') } as Record<string, string>)[s] ?? s;
 }

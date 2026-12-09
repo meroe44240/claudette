@@ -20,6 +20,13 @@ const watchFolderSchema = z.object({
   folderId: z.string().min(1, 'folderId est requis'),
 });
 
+const meetSyncSchema = z.object({
+  since: z.string().datetime({ offset: true }).optional(),
+  until: z.string().datetime({ offset: true }).optional(),
+  dryRun: z.boolean().default(true),
+  retryNone: z.boolean().default(false),
+});
+
 // ─── ROUTER ─────────────────────────────────────────
 
 export default async function transcriptRouter(fastify: FastifyInstance) {
@@ -81,6 +88,25 @@ export default async function transcriptRouter(fastify: FastifyInstance) {
 
       const result = await transcriptService.handleDriveWebhook(payload);
       return result;
+    },
+  });
+
+  // POST /meet-sync - Transcriptions Meet des RDV (rattrapage, essai à blanc avec dryRun)
+  fastify.post('/meet-sync', {
+    schema: {
+      description: 'Rattacher les transcriptions Google Meet aux RDV synchronisés (admin)',
+      tags: ['Transcripts'],
+    },
+    preHandler: [authenticate, requireRole('ADMIN')],
+    handler: async (request) => {
+      const input = meetSyncSchema.parse(request.body ?? {});
+      const { syncMeetTranscripts } = await import('./meet-transcripts.service.js');
+      return syncMeetTranscripts({
+        since: input.since ? new Date(input.since) : undefined,
+        until: input.until ? new Date(input.until) : undefined,
+        dryRun: input.dryRun,
+        retryNone: input.retryNone,
+      });
     },
   });
 
