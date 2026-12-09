@@ -6,6 +6,32 @@ import * as calendarService from '../../integrations/calendar.service.js';
 import * as clientService from '../../clients/client.service.js';
 import { stageEn } from '../labels.js';
 
+/**
+ * Détail des appels Allo d'une personne sur une période : sortants (dont décrochés par
+ * une personne, messageries, sans réponse, issue inconnue) et entrants. L'issue vient
+ * de metadata.answeredBy, renseigné depuis le champ result d'Allo.
+ */
+async function callBreakdown(userId: string, start: Date, end?: Date) {
+  const rows = await prisma.$queryRaw<Array<{ direction: string | null; answered_by: string | null; n: bigint }>>`
+    SELECT direction::text AS direction, metadata->>'answeredBy' AS answered_by, count(*) AS n
+    FROM activites
+    WHERE "userId" = ${userId}::uuid AND type = 'APPEL'
+      AND "createdAt" >= ${start} AND "createdAt" <= ${end ?? new Date()}
+    GROUP BY 1, 2`;
+  const out = { calls_outbound: 0, calls_outbound_human: 0, calls_outbound_voicemail: 0, calls_outbound_no_answer: 0, calls_outbound_unknown: 0, calls_inbound: 0 };
+  for (const r of rows) {
+    const n = Number(r.n);
+    if (r.direction === 'SORTANT') {
+      out.calls_outbound += n;
+      if (r.answered_by === 'human') out.calls_outbound_human += n;
+      else if (r.answered_by === 'voicemail') out.calls_outbound_voicemail += n;
+      else if (r.answered_by === 'no_answer') out.calls_outbound_no_answer += n;
+      else out.calls_outbound_unknown += n;
+    } else if (r.direction === 'ENTRANT') out.calls_inbound += n;
+  }
+  return out;
+}
+
 function startOfDay(date: Date = new Date()): Date {
   const d = new Date(date);
   d.setHours(0, 0, 0, 0);
@@ -537,8 +563,9 @@ export function registerStatsTools(server: McpServer) {
         default: startDate = startOfWeek();
       }
 
-      const [calls, emails, meetings, candidatesCreated, mandatesCreated, placements] = await Promise.all([
+      const [calls, callDetail, emails, meetings, candidatesCreated, mandatesCreated, placements] = await Promise.all([
         prisma.activite.count({ where: { userId: user.userId, type: 'APPEL', createdAt: { gte: startDate } } }),
+        callBreakdown(user.userId, startDate),
         prisma.activite.count({ where: { userId: user.userId, type: 'EMAIL', direction: 'SORTANT', createdAt: { gte: startDate } } }),
         prisma.activite.count({ where: { userId: user.userId, type: 'MEETING', createdAt: { gte: startDate } } }),
         prisma.candidat.count({ where: { createdById: user.userId, createdAt: { gte: startDate } } }),
@@ -549,7 +576,7 @@ export function registerStatsTools(server: McpServer) {
       return {
         period,
         start_date: startDate.toISOString(),
-        stats: { calls, emails_sent: emails, meetings, candidates_created: candidatesCreated, mandates_created: mandatesCreated, placements },
+        stats: { calls, ...callDetail, emails_sent: emails, meetings, candidates_created: candidatesCreated, mandates_created: mandatesCreated, placements },
       };
     }),
   );
@@ -857,6 +884,7 @@ export function registerStatsTools(server: McpServer) {
 
       const userId = target.id;
 
+      const callDetail = await callBreakdown(userId, startDate, endDate);
       const [callsTotal, newOpportunities, mandatsClosed, presentations, dealsClosed] = await Promise.all([
         // 1. Calls (total on period)
         prisma.activite.count({
@@ -929,6 +957,7 @@ export function registerStatsTools(server: McpServer) {
         stats: {
           calls_total: callsTotal,
           calls_per_day_avg: callsPerDayAvg,
+          ...callDetail,
           new_opportunities: newOpportunities,
           mandats_closed: mandatsClosed,
           presentations_candidat: presentations,
