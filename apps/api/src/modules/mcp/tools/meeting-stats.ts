@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { wrapTool } from '../mcp.tools.js';
+import { Prisma } from '@prisma/client';
 import prisma from '../../../lib/db.js';
 
 /**
@@ -108,6 +109,65 @@ export function registerMeetingStatsTools(server: McpServer) {
         team_total: rows.length > 1 ? total : undefined,
         people: rows,
       };
+    }),
+  );
+
+  // ─── get_cv_sends ─────────────────────────────────────
+  server.tool(
+    'get_cv_sends',
+    "CVs sent by email, per team member and per day (Europe/Paris): client_submissions (CV sent to a contact whose status is signed mandate or recurring client), pushes (CV sent to a prospect or to a company not in Propium, including anonymous Mini-Clay profiles with a CV link), to_confirm (anything else, e.g. unknown contact at a known company, inactive client, candidate not identified). Each CV counts once per candidate (or CV link) and per company; repeats are in already_counted. Read from outgoing Gmail: a CV attached, or a link to a CV. With include_items, also the list of sends with candidate, company, file or link. Admins and agent accounts see the whole team; others see themselves.",
+    {
+      from: z.string().describe('Start date YYYY-MM-DD (inclusive, Paris time).'),
+      to: z.string().describe('End date YYYY-MM-DD (inclusive, Paris time).'),
+      include_items: z.boolean().optional().describe('Also return each send (default false).'),
+      ...USER_ARGS,
+    },
+    wrapTool('get_cv_sends', async (args, user) => {
+      const { zonedToUtc } = await import('../../../lib/timezone.js');
+      const [fy, fm, fd] = String(args.from).split('-').map(Number);
+      const [ty, tm, td] = String(args.to).split('-').map(Number);
+      if (!fy || !ty) return { error: 'from and to must be YYYY-MM-DD.' };
+      const start = new Date(zonedToUtc(fy, fm, fd, 0, 0, 'Europe/Paris'));
+      const end = new Date(zonedToUtc(ty, tm, td + 1, 0, 0, 'Europe/Paris'));
+
+      const target = await resolveUser(args);
+      if (target === 'not_found') return { error: 'Team member not found.' };
+      const team = await seesTeam(user);
+      if (target && !team && target.id !== user.userId) return { error: 'You can only see your own numbers.' };
+      const subject = target ? target.id : team ? undefined : user.userId;
+
+      const { cvSendsPerDay } = await import('../../integrations/cv-send.service.js');
+      const days = await cvSendsPerDay(start, end, subject);
+      const total = days.reduce((a, d) => ({
+        client_submissions: a.client_submissions + d.client_submissions,
+        pushes: a.pushes + d.pushes,
+        to_confirm: a.to_confirm + d.to_confirm,
+        already_counted: a.already_counted + d.already_counted,
+      }), { client_submissions: 0, pushes: 0, to_confirm: 0, already_counted: 0 });
+
+      let items: unknown[] | undefined;
+      if (args.include_items) {
+        const rows = await prisma.activite.findMany({
+          where: {
+            type: 'EMAIL', createdAt: { gte: start, lt: end },
+            metadata: { path: ['cvSend', 'result'], not: Prisma.AnyNull } as any,
+            ...(subject ? { userId: subject } : {}),
+          },
+          select: { createdAt: true, userId: true, metadata: true },
+          orderBy: { createdAt: 'asc' },
+          take: 1000,
+        });
+        items = rows.map((r) => {
+          const c = (r.metadata as any).cvSend;
+          return {
+            sent_at: r.createdAt.toISOString(), user_id: r.userId, result: c.result, counted: c.counted, reason: c.reason,
+            via: c.via, candidate_id: c.candidatId, candidate_name: c.candidateName, company_id: c.entrepriseId,
+            company: c.entrepriseNom, contact_id: c.clientId, contact_status: c.recipientStatus, mandate_id: c.mandatId,
+            file: c.fileName, cv_link: c.cvLink,
+          };
+        });
+      }
+      return { from: start.toISOString(), to: end.toISOString(), total, per_person_per_day: days, items };
     }),
   );
 

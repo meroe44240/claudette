@@ -232,6 +232,16 @@ export async function createCandidatFromCv(
   userId: string,
 ): Promise<{ parsed: CvParsingResult; candidat: any }> {
   const parsed = await parseCv(buffer, filename, userId);
+  const candidat = await createCandidatFromParsed(parsed, userId);
+  return { parsed, candidat };
+}
+
+/** Crée la fiche candidat (et ses expériences) à partir d'un CV déjà analysé. */
+export async function createCandidatFromParsed(
+  parsed: CvParsingResult,
+  userId: string,
+  source = 'cv_studio',
+): Promise<any> {
   const c = parsed.candidate;
 
   const candidat = await prisma.candidat.create({
@@ -245,7 +255,7 @@ export async function createCandidatFromCv(
       localisation: c.city || null,
       linkedinUrl: c.linkedin_url || null,
       tags: Array.isArray(c.skills) ? c.skills : [],
-      source: 'cv_studio',
+      source,
       createdById: userId,
       assignedToId: userId,
       aiPitchShort: parsed.pitch.short,
@@ -276,7 +286,7 @@ export async function createCandidatFromCv(
     }
   }
 
-  return { parsed, candidat };
+  return candidat;
 }
 
 // ─── VALIDATION / CLEANUP ───────────────────────────────
