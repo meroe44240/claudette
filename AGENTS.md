@@ -44,7 +44,7 @@ How AI agents work in Propium (HumanUp's ATS) through its MCP server. This file 
 
 Each event gives its type, the record (type, id, label), who did it (`null` for automations), when, and details. Webhooks receive the same JSON, signed with `X-Propium-Signature: sha256=<HMAC-SHA256 of the raw body>`.
 
-## Tools (132)
+## Tools (133)
 
 ### Start here
 
@@ -111,6 +111,7 @@ Each event gives its type, the record (type, id, label), who did it (`null` for 
 | `find_duplicates` | Lists likely duplicates. | **entity** |
 | `get_candidate` | Gets the full candidate record: details, experience, linked mandates, latest activity. | candidate_id, candidate_name |
 | `get_candidate_dossier` | Reads the client dossier of a candidate: what the client sees on the portal (photo, summary, info cards, fit for the role, sections such as Background). | **candidate_id** |
+| `get_cv_sends` | CVs sent by email, per team member and per day (Europe/Paris): client_submissions (CV sent to a contact whose status is signed mandate or recurring client), pushes (CV sent to a prospect or to a company not in Propium, including anonymous Mini-Clay profiles with a CV link), to_confirm (anything… | **from**, **to**, include_items, user_id, user_email, user_name |
 | `get_cv_upload_link` | Use when the recruiter wants to upload a CV they have at hand (file attached to the conversation, on their computer or phone). | candidate_id |
 | `get_meeting_cv_stats` | Meetings booked, meetings held (an Allo call of 5+ minutes with the contact around the meeting time, Google Meet attendance, or confirmed by hand), no-shows, cancelled, to confirm, upcoming, and CVs sent to clients, per team member and team total. | period, from, to, user_id, user_email, user_name |
 | `list_candidate_debriefs` | Lists the interview debriefs stored on a candidate record (Interviews tab), with the proposed update and its status (propose = to review, applique = applied, erreur = error). | **candidate_id** |

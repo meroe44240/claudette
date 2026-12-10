@@ -41,6 +41,7 @@ export const TOOL_PERMISSIONS: Record<string, ToolPermission> = {
   get_team_daily_report:         { level: 'free', roles: ['ADMIN'] },
   get_analytics:                 { level: 'free', roles: ['ADMIN', 'MANAGER', 'RECRUTEUR'] },
   get_meeting_cv_stats:          { level: 'free', roles: ['ADMIN', 'MANAGER', 'RECRUTEUR'] },
+  get_cv_sends:                  { level: 'free', roles: ['ADMIN', 'MANAGER', 'RECRUTEUR'] },
   list_meetings_to_confirm:      { level: 'free', roles: ['ADMIN', 'MANAGER', 'RECRUTEUR'] },
   set_meeting_status:            { level: 'free', roles: ['ADMIN', 'MANAGER', 'RECRUTEUR'] },
 

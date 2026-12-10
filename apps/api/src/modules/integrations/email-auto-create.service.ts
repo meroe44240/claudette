@@ -457,6 +457,7 @@ async function processMessage(ctx: RunContext, msg: GmailMessage): Promise<void>
             subject: msg.subject,
             date: new Date(msg.internalDate),
             snippet: msg.snippet,
+            body: msg.body,
           }, name);
         }
       }
