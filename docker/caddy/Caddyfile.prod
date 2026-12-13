@@ -28,6 +28,11 @@ ats.propium.co {
     reverse_proxy api:3001
   }
 
+  # Humanup Harvest (deployed separately in /opt/humanup-harvest, joined to this network)
+  handle_path /harvest/* {
+    reverse_proxy humanup-harvest:4100
+  }
+
   handle {
     reverse_proxy web:80
   }
