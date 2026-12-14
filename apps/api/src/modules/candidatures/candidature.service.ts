@@ -134,6 +134,8 @@ async function fireStageAnnouncement(
           entreprise: { select: { nom: true } },
           client: { select: { nom: true, prenom: true } },
           assignedTo: { select: { prenom: true } },
+          recruteur: { select: { prenom: true } },
+          sales: { select: { prenom: true } },
         },
       },
     },
@@ -172,7 +174,8 @@ async function fireStageAnnouncement(
       dateDemarrage: candidature.dateDemarrage || null,
       sourcePlacement: candidature.sourcePlacement || null,
       sourceLead: mandat.sourceLead || null,
-      recruteurPrenom: mandat.assignedTo?.prenom || null,
+      recruteurPrenom: mandat.recruteur?.prenom || mandat.assignedTo?.prenom || null,
+      salesPrenom: mandat.sales?.prenom || null,
     }, { key: candidatureId, candidatureId, candidatId: candidature.candidatId, mandatId: mandat.id });
   }
 }
@@ -373,7 +376,7 @@ export async function update(
     (async () => {
       const [cand, mnd] = await Promise.all([
         prisma.candidat.findUnique({ where: { id: existing.candidatId }, select: { nom: true, prenom: true } }),
-        prisma.mandat.findUnique({ where: { id: existing.mandatId }, select: { titrePoste: true, feePourcentage: true, feeType: true, sourceLead: true, entreprise: { select: { nom: true } }, assignedTo: { select: { prenom: true } } } }),
+        prisma.mandat.findUnique({ where: { id: existing.mandatId }, select: { titrePoste: true, feePourcentage: true, feeType: true, sourceLead: true, entreprise: { select: { nom: true } }, assignedTo: { select: { prenom: true } }, recruteur: { select: { prenom: true } }, sales: { select: { prenom: true } } } }),
       ]);
       await notifyCloseWon({
         candidatPrenom: cand?.prenom ?? null,
@@ -386,7 +389,8 @@ export async function update(
         dateDemarrage: data.dateDemarrage ? new Date(data.dateDemarrage) : null,
         sourcePlacement: data.sourcePlacement ?? null,
         sourceLead: data.sourceLead ?? mnd?.sourceLead ?? null,
-        recruteurPrenom: mnd?.assignedTo?.prenom ?? null,
+        recruteurPrenom: mnd?.recruteur?.prenom ?? mnd?.assignedTo?.prenom ?? null,
+        salesPrenom: mnd?.sales?.prenom ?? null,
       }, { key: id, candidatureId: id, candidatId: existing.candidatId, mandatId: existing.mandatId });
     })().catch((e) => console.warn('[Candidature] annonce placement échouée', (e as Error).message));
   }

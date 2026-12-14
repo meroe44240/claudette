@@ -14,16 +14,17 @@ describe('Slack webhooks', () => {
       type: 'announcement.closed_won',
       details: {
         candidate: 'Bob Sullivan', company: 'Tenacy', contact: 'Richard Yarsley', mandate: 'Senior Account Manager',
-        by: 'Vicky', fee: 12000, start_date: '2027-01-01T00:00:00.000Z', lead_source: 'Inbound', url: 'https://ats.propium.co/mandats/x',
+        by: 'Vicky', recruiter: 'Vicky', sales: 'Méroë', fee: 12000, start_date: '2027-01-01T00:00:00.000Z', lead_source: 'Inbound', url: 'https://ats.propium.co/mandats/x',
       },
     })!;
     expect(text).toContain('*CLOSE WON*');
+    expect(text).toContain('Sales : *Méroë*');
     expect(text).toContain('Candidat : *Bob Sullivan*');
     expect(text).toContain('Client : *Tenacy* (Richard Yarsley)');
-    expect(text).toMatch(/Fee : 12\s000 €/);
+    expect(text).toMatch(/Fee : \*12\s000 €\*/);
     expect(text).toContain('Démarrage : 1 janvier 2027');
     expect(text).toContain('Source lead : Inbound');
-    expect(text).toContain('Recruteur : Vicky');
+    expect(text).toContain('Recruteur : *Vicky*');
     expect(text).toContain('<https://ats.propium.co/mandats/x|Voir dans Propium>');
   });
 

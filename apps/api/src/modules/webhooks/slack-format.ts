@@ -43,17 +43,23 @@ export function slackText(payload: Record<string, any>): string | null {
   const by = clean(d.by) ?? clean(payload.by?.name);
 
   if (type === 'announcement.closed_won') {
+    const recruiter = clean(d.recruiter) ?? by;
+    const sales = clean(d.sales);
     return lines([
-      '*CLOSE WON*',
-      `Candidat : ${bold(d.candidate) ?? '?'}`,
-      `Client : ${bold(d.company) ?? '?'}${clean(d.contact) ? ` (${clean(d.contact)})` : ''}`,
-      clean(d.mandate) && `Poste : ${clean(d.mandate)}`,
-      euros(d.fee) && `Fee : ${euros(d.fee)}${d.fee_percent ? ` (${d.fee_percent} %)` : ''}`,
-      day(d.start_date) && `Démarrage : ${day(d.start_date)}`,
-      clean(d.lead_source) && `Source lead : ${clean(d.lead_source)}`,
-      by && `Recruteur : ${by}`,
-      link(d.url),
-    ]);
+      ':trophy: *CLOSE WON* :tada:',
+      '',
+      `:bust_in_silhouette: Candidat : ${bold(d.candidate) ?? '?'}`,
+      `:office: Client : ${bold(d.company) ?? '?'}${clean(d.contact) ? ` (${clean(d.contact)})` : ''}`,
+      clean(d.mandate) && `:briefcase: Poste : ${clean(d.mandate)}`,
+      euros(d.fee) && `:moneybag: Fee : *${euros(d.fee)}*${d.fee_percent ? ` (${d.fee_percent} %)` : ''}`,
+      day(d.start_date) && `:rocket: Démarrage : ${day(d.start_date)}`,
+      clean(d.lead_source) && `:inbox_tray: Source lead : ${clean(d.lead_source)}`,
+      recruiter && `:mag: Recruteur : *${recruiter}*`,
+      sales && `:handshake: Sales : *${sales}*`,
+      '',
+      link(d.url) && `:link: ${link(d.url)}`,
+      'Bravo la team ! :clap:',
+    ].map((l) => (l === '' ? ' ' : l)));
   }
   if (type === 'announcement.presentation') {
     return lines([
