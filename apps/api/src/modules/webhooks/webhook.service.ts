@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomUUID } from 'crypto';
 import { rawPrisma } from '../../lib/db.js';
 import { ValidationError, NotFoundError } from '../../lib/errors.js';
 import { EVENT_TYPES, eventsFromAudit, type EventType } from '../../lib/events.js';
+import { isSlackWebhookUrl, slackText } from './slack-format.js';
 
 /**
  * Webhooks sortants : chaque événement (lib/events.ts) et chaque annonce (ANNOUNCEMENT_TYPES) est envoyé
@@ -141,6 +142,7 @@ export function sign(secret: string, body: string) {
 }
 
 async function post(hook: Hook, payload: Record<string, unknown>): Promise<{ status: number | null; error: string | null }> {
+  if (isSlackWebhookUrl(hook.url)) return postToSlack(hook, payload);
   const body = JSON.stringify(payload);
   try {
     const res = await fetch(hook.url, {
@@ -150,6 +152,25 @@ async function post(hook: Hook, payload: Record<string, unknown>): Promise<{ sta
         'x-propium-event': String(payload.type), 'x-propium-delivery': String(payload.id), 'x-propium-signature': sign(hook.secret, body),
       },
       body,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    return { status: res.status, error: res.ok ? null : `HTTP ${res.status}` };
+  } catch (err) {
+    return { status: null, error: (err as Error).message.slice(0, 480) };
+  }
+}
+
+/** Webhook entrant Slack : { text } mis en forme ; les événements qui ne sont pas des annonces ne sont pas envoyés. */
+async function postToSlack(hook: Hook, payload: Record<string, unknown>): Promise<{ status: number | null; error: string | null }> {
+  const text = payload.type === 'webhook.test'
+    ? 'Test Propium : ce canal recevra les annonces abonnées.'
+    : slackText(payload as Record<string, any>);
+  if (!text) return { status: null, error: null };
+  try {
+    const res = await fetch(hook.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'user-agent': 'Propium-Webhooks/1' },
+      body: JSON.stringify({ text }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     return { status: res.status, error: res.ok ? null : `HTTP ${res.status}` };
