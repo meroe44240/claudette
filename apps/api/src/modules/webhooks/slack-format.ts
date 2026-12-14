@@ -21,19 +21,19 @@ const day = (iso: unknown) => {
   if (!iso) return null;
   const d = new Date(String(iso));
   if (Number.isNaN(d.getTime())) return null;
-  return new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, day: 'numeric', month: 'long', year: 'numeric' }).format(d);
+  return new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: 'numeric', month: 'long', year: 'numeric' }).format(d);
 };
 const dayTime = (iso: unknown) => {
   if (!iso) return null;
   const d = new Date(String(iso));
   if (Number.isNaN(d.getTime())) return null;
-  return new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(d);
+  return new Intl.DateTimeFormat('en-GB', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(d);
 };
 const euros = (n: unknown) => {
   const v = Number(n);
-  return n === null || n === undefined || Number.isNaN(v) ? null : `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(v)} €`;
+  return n === null || n === undefined || Number.isNaN(v) ? null : `€${new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 }).format(v)}`;
 };
-const link = (url: unknown) => (url ? `<${String(url)}|Voir dans Propium>` : null);
+const link = (url: unknown) => (url ? `<${String(url)}|View in Propium>` : null);
 const lines = (parts: (string | null | false | undefined)[]) => parts.filter(Boolean).join('\n');
 
 /** Texte Slack d'une annonce Propium, ou null si l'événement n'est pas une annonce. */
@@ -48,36 +48,36 @@ export function slackText(payload: Record<string, any>): string | null {
     return lines([
       ':trophy: *CLOSE WON* :tada:',
       '',
-      `:bust_in_silhouette: Candidat : ${bold(d.candidate) ?? '?'}`,
-      `:office: Client : ${bold(d.company) ?? '?'}${clean(d.contact) ? ` (${clean(d.contact)})` : ''}`,
-      clean(d.mandate) && `:briefcase: Poste : ${clean(d.mandate)}`,
-      euros(d.fee) && `:moneybag: Fee : *${euros(d.fee)}*${d.fee_percent ? ` (${d.fee_percent} %)` : ''}`,
-      day(d.start_date) && `:rocket: Démarrage : ${day(d.start_date)}`,
-      clean(d.lead_source) && `:inbox_tray: Source lead : ${clean(d.lead_source)}`,
-      recruiter && `:mag: Recruteur : *${recruiter}*`,
-      sales && `:handshake: Sales : *${sales}*`,
+      `:bust_in_silhouette: Candidate: ${bold(d.candidate) ?? '?'}`,
+      `:office: Client: ${bold(d.company) ?? '?'}${clean(d.contact) ? ` (${clean(d.contact)})` : ''}`,
+      clean(d.mandate) && `:briefcase: Role: ${clean(d.mandate)}`,
+      euros(d.fee) && `:moneybag: Fee: *${euros(d.fee)}*${d.fee_percent ? ` (${d.fee_percent} %)` : ''}`,
+      day(d.start_date) && `:rocket: Start date: ${day(d.start_date)}`,
+      clean(d.lead_source) && `:inbox_tray: Lead source: ${clean(d.lead_source)}`,
+      recruiter && `:mag: Recruiter: *${recruiter}*`,
+      sales && `:handshake: Sales: *${sales}*`,
       '',
       link(d.url) && `:link: ${link(d.url)}`,
-      'Bravo la team ! :clap:',
+      'Well done team! :clap:',
     ].map((l) => (l === '' ? ' ' : l)));
   }
   if (type === 'announcement.presentation') {
     return lines([
-      '*PRÉSENTATION CLIENT*',
-      `${bold(d.candidate) ?? '?'} présenté(e) à ${bold(d.company) ?? '?'}${clean(d.contact) ? ` (${clean(d.contact)})` : ''}`,
-      clean(d.mandate) && `Poste : ${clean(d.mandate)}`,
-      dayTime(d.date) && `Date : ${dayTime(d.date)}`,
-      by && `Recruteur : ${by}`,
+      '*CLIENT PRESENTATION*',
+      `${bold(d.candidate) ?? '?'} presented to ${bold(d.company) ?? '?'}${clean(d.contact) ? ` (${clean(d.contact)})` : ''}`,
+      clean(d.mandate) && `Role: ${clean(d.mandate)}`,
+      dayTime(d.date) && `Date: ${dayTime(d.date)}`,
+      by && `Recruiter: ${by}`,
       link(d.url),
     ]);
   }
   if (type === 'announcement.client_meeting') {
     const who = clean(d.contact) ? `${bold(d.contact)}${clean(d.company) ? ` (${clean(d.company)})` : ''}` : bold(d.company) ?? bold(d.title) ?? '?';
     return lines([
-      `*RDV ${d.relationship === 'prospect' ? 'PROSPECT' : 'CLIENT'}*`,
-      `${by ?? "Quelqu'un"} a calé un RDV avec ${who}`,
-      dayTime(d.date) && `Date : ${dayTime(d.date)}`,
-      clean(d.location) && `Lieu : ${clean(d.location)}`,
+      `*${d.relationship === 'prospect' ? 'PROSPECT' : 'CLIENT'} MEETING*`,
+      `${by ?? 'Someone'} booked a meeting with ${who}`,
+      dayTime(d.date) && `Date: ${dayTime(d.date)}`,
+      clean(d.location) && `Location: ${clean(d.location)}`,
       link(d.url),
     ]);
   }
