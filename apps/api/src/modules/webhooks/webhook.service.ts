@@ -163,7 +163,7 @@ async function post(hook: Hook, payload: Record<string, unknown>): Promise<{ sta
 /** Webhook entrant Slack : { text } mis en forme ; les événements qui ne sont pas des annonces ne sont pas envoyés. */
 async function postToSlack(hook: Hook, payload: Record<string, unknown>): Promise<{ status: number | null; error: string | null }> {
   const text = payload.type === 'webhook.test'
-    ? 'Test Propium : ce canal recevra les annonces abonnées.'
+    ? 'Propium test: this channel will receive the subscribed announcements.'
     : slackText(payload as Record<string, any>);
   if (!text) return { status: null, error: null };
   try {

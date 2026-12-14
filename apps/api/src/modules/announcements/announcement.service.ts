@@ -120,6 +120,7 @@ export async function notifyCloseWon(data: {
   sourcePlacement?: string | null;
   sourceLead?: string | null;
   recruteurPrenom: string | null;
+  salesPrenom?: string | null;
 }, ref: Ref = {}): Promise<void> {
   await safe(async () => {
     await dispatchAnnouncement('announcement.closed_won',
@@ -130,6 +131,8 @@ export async function notifyCloseWon(data: {
         contact: data.contactNom ?? null,
         mandate: data.mandatTitre,
         by: data.recruteurPrenom,
+        recruiter: data.recruteurPrenom ?? null,
+        sales: data.salesPrenom ?? null,
         fee: data.feeMontant ?? null,
         fee_currency: 'EUR',
         fee_percent: data.feePct ?? null,

@@ -9,28 +9,29 @@ describe('Slack webhooks', () => {
     expect(isSlackWebhookUrl('not a url')).toBe(false);
   });
 
-  it('formats a closed won in French', () => {
+  it('formats a closed won in English', () => {
     const text = slackText({
       type: 'announcement.closed_won',
       details: {
         candidate: 'Bob Sullivan', company: 'Tenacy', contact: 'Richard Yarsley', mandate: 'Senior Account Manager',
-        by: 'Vicky', fee: 12000, start_date: '2027-01-01T00:00:00.000Z', lead_source: 'Inbound', url: 'https://ats.propium.co/mandats/x',
+        by: 'Vicky', recruiter: 'Vicky', sales: 'Méroë', fee: 12000, start_date: '2027-01-01T00:00:00.000Z', lead_source: 'Inbound', url: 'https://ats.propium.co/mandats/x',
       },
     })!;
     expect(text).toContain('*CLOSE WON*');
-    expect(text).toContain('Candidat : *Bob Sullivan*');
-    expect(text).toContain('Client : *Tenacy* (Richard Yarsley)');
-    expect(text).toMatch(/Fee : 12\s000 €/);
-    expect(text).toContain('Démarrage : 1 janvier 2027');
-    expect(text).toContain('Source lead : Inbound');
-    expect(text).toContain('Recruteur : Vicky');
-    expect(text).toContain('<https://ats.propium.co/mandats/x|Voir dans Propium>');
+    expect(text).toContain('Sales: *Méroë*');
+    expect(text).toContain('Candidate: *Bob Sullivan*');
+    expect(text).toContain('Client: *Tenacy* (Richard Yarsley)');
+    expect(text).toMatch(/Fee: \*€12,000\*/);
+    expect(text).toContain('Start date: 1 January 2027');
+    expect(text).toContain('Lead source: Inbound');
+    expect(text).toContain('Recruiter: *Vicky*');
+    expect(text).toContain('<https://ats.propium.co/mandats/x|View in Propium>');
   });
 
   it('skips missing fields and ignores non-announcement events', () => {
     const text = slackText({ type: 'announcement.closed_won', details: { candidate: 'A', company: 'B' } })!;
     expect(text).not.toContain('Fee');
-    expect(text).not.toContain('Démarrage');
+    expect(text).not.toContain('Start date');
     expect(slackText({ type: 'stage.changed', details: {} })).toBeNull();
   });
 });
