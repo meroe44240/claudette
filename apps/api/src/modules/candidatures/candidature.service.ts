@@ -373,7 +373,7 @@ export async function update(
     (async () => {
       const [cand, mnd] = await Promise.all([
         prisma.candidat.findUnique({ where: { id: existing.candidatId }, select: { nom: true, prenom: true } }),
-        prisma.mandat.findUnique({ where: { id: existing.mandatId }, select: { titrePoste: true, feePourcentage: true, entreprise: { select: { nom: true } }, assignedTo: { select: { prenom: true } } } }),
+        prisma.mandat.findUnique({ where: { id: existing.mandatId }, select: { titrePoste: true, feePourcentage: true, feeType: true, sourceLead: true, entreprise: { select: { nom: true } }, assignedTo: { select: { prenom: true } } } }),
       ]);
       await notifyCloseWon({
         candidatPrenom: cand?.prenom ?? null,
@@ -381,9 +381,11 @@ export async function update(
         entrepriseNom: mnd?.entreprise?.nom || 'N/A',
         mandatTitre: mnd?.titrePoste || '',
         feeMontant: data.feeMontantFacture ?? null,
-        feePct: mnd?.feePourcentage ? Number(mnd.feePourcentage) : null,
+        // Forfait (montant fixe) : pas de %, seul le montant saisi compte.
+        feePct: mnd?.feeType !== 'MONTANT_FIXE' && mnd?.feePourcentage ? Number(mnd.feePourcentage) : null,
         dateDemarrage: data.dateDemarrage ? new Date(data.dateDemarrage) : null,
         sourcePlacement: data.sourcePlacement ?? null,
+        sourceLead: data.sourceLead ?? mnd?.sourceLead ?? null,
         recruteurPrenom: mnd?.assignedTo?.prenom ?? null,
       }, { key: id, candidatureId: id, candidatId: existing.candidatId, mandatId: existing.mandatId });
     })().catch((e) => console.warn('[Candidature] annonce placement échouée', (e as Error).message));
