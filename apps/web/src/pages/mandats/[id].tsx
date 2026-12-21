@@ -14,6 +14,8 @@ import { toast } from '../../components/ui/Toast';
 import { useStageChange } from '../../components/mandats/useStageChange';
 import TrameEditor from '../../components/mandats/TrameEditor';
 import ProcessForecastPanel from '../../components/mandats/ProcessForecastPanel';
+import BlueActivityPanel from '../../components/mandats/BlueActivityPanel';
+import { useAuthStore } from '../../stores/auth-store';
 
 // ─── BRAND TOKENS ───────────────────────────────────
 const NAVY = '#22177A';
@@ -348,7 +350,8 @@ export default function MandatDetailPage() {
   // Delete
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   // Rail
-  const [railTab, setRailTab] = useState<'brief' | 'notes' | 'int' | 'cli' | 'trame' | 'process'>('brief');
+  const [railTab, setRailTab] = useState<'brief' | 'notes' | 'int' | 'cli' | 'trame' | 'process' | 'sourcing'>('brief');
+  const isAdmin = useAuthStore((s) => s.user?.role === 'ADMIN');
   const [notesDraft, setNotesDraft] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
   // Team (local demo state)
@@ -779,7 +782,7 @@ export default function MandatDetailPage() {
   ];
 
   const railTabsDef: [typeof railTab, string][] = [
-    ['brief', t('Le brief')], ['process', t('Process')], ['trame', t('Trame')], ['notes', t('Notes')], ['int', t('Activité interne')], ['cli', t('Activité client')],
+    ['brief', t('Le brief')], ...(isAdmin ? [['sourcing', t('Sourcing')] as [typeof railTab, string]] : []), ['process', t('Process')], ['trame', t('Trame')], ['notes', t('Notes')], ['int', t('Activité interne')], ['cli', t('Activité client')],
   ];
 
   const signedBtnStyle: React.CSSProperties = {
@@ -1084,6 +1087,12 @@ export default function MandatDetailPage() {
           {railTab === 'process' && id && (
             <div className="rise">
               <ProcessForecastPanel mandatId={id} />
+            </div>
+          )}
+
+          {railTab === 'sourcing' && isAdmin && id && (
+            <div className="rise">
+              <BlueActivityPanel mandatId={id} />
             </div>
           )}
 
