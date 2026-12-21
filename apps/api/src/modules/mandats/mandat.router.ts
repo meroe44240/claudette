@@ -3,6 +3,7 @@ import { createMandatSchema, updateMandatSchema, updateFeeSchema } from './manda
 import * as mandatService from './mandat.service.js';
 import { authenticate, requireRole } from '../../middleware/auth.js';
 import { parsePagination } from '../../lib/pagination.js';
+import { getMandatBlueActivity } from '../integrations/blue.service.js';
 
 export default async function mandatRouter(fastify: FastifyInstance) {
   // GET / - List mandats with filters
@@ -177,6 +178,24 @@ export default async function mandatRouter(fastify: FastifyInstance) {
     handler: async (request) => {
       const { id } = request.params as { id: string };
       return mandatService.getTimeline(id);
+    },
+  });
+
+  // GET /:id/blue-activity - Ce que chaque sourceur a fait dans Blue sur ce mandat (admins)
+  fastify.get('/:id/blue-activity', {
+    schema: {
+      description: 'Activite Blue du mandat par sourceur : profils vus, en shortlist, contactes, reponses',
+      tags: ['Mandats'],
+      params: {
+        type: 'object',
+        required: ['id'],
+        properties: { id: { type: 'string', format: 'uuid' } },
+      },
+    },
+    preHandler: [authenticate, requireRole('ADMIN')],
+    handler: async (request) => {
+      const { id } = request.params as { id: string };
+      return getMandatBlueActivity(id);
     },
   });
 
