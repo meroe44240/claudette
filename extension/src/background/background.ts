@@ -71,12 +71,13 @@ async function uploadPhoto(candidatId: string, photoUrl: string, token: string):
   await fetch(`${API_BASE_URL}/candidats/${candidatId}/photo`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd });
 }
 
-// ─── Prises de contact LinkedIn ─────────────────────────────
+// ─── Prises de contact et réponses LinkedIn ─────────────────────────────
 // LinkedIn accepte une invitation ou un message → le content script dit à qui → l'ATS prévient Blue,
-// qui passe le profil en « Contacted ». On ne regarde que l'adresse et le résultat de l'envoi, jamais le contenu.
+// qui passe le profil en « Contacted ». Une réponse vue dans une conversation ouverte le passe en « Replied ».
+// On ne regarde que l'adresse et le résultat de l'envoi, jamais le contenu.
 
-type Contact = { linkedinIds: string[]; at: string };
-const QUEUE_MAX_AGE = 7 * 24 * 3600 * 1000;
+type Contact = { kind?: 'replied'; linkedinIds: string[]; at: string };
+const QUEUE_MAX_AGE = 30 * 24 * 3600 * 1000;
 
 const isInvite = (url: string) =>
   /voyagerRelationshipsDashMemberRelationships\?.*action=verifyQuotaAndCreate/.test(url) || /sduiid=[\w.]*addaAddConnection/i.test(url);
@@ -109,11 +110,26 @@ function flushContacts(add?: Contact): Promise<void> {
   }).catch(() => undefined);
   return flushing;
 }
+// Chaque réponse part une seule fois, même si la conversation est rouverte.
+let replying: Promise<void> = Promise.resolve();
+function replySeen(id: string, at: number): Promise<void> {
+  replying = replying.then(async () => {
+    const s = await chrome.storage.local.get('blueReplies');
+    const known = Object.fromEntries(Object.entries((s.blueReplies as Record<string, number>) ?? {}).filter(([, t]) => Date.now() - t < QUEUE_MAX_AGE));
+    if (at <= (known[id] ?? 0)) return;
+    await chrome.storage.local.set({ blueReplies: { ...known, [id]: at } });
+    void flushContacts({ kind: 'replied', linkedinIds: [id], at: new Date(at).toISOString() });
+  }).catch(() => undefined);
+  return replying;
+}
 chrome.runtime.onStartup.addListener(() => void flushContacts());
 
-chrome.runtime.onMessage.addListener((message: { type?: string; linkedinUrl?: string; photoUrl?: string; linkedinIds?: string[] }) => {
+chrome.runtime.onMessage.addListener((message: { type?: string; linkedinUrl?: string; photoUrl?: string; linkedinIds?: string[]; at?: number }) => {
   if (message?.type === 'LINKEDIN_CONTACT' && message.linkedinIds?.length) {
     void flushContacts({ linkedinIds: message.linkedinIds, at: new Date().toISOString() });
+  }
+  if (message?.type === 'LINKEDIN_REPLY' && message.linkedinIds?.[0] && message.at) {
+    void replySeen(message.linkedinIds[0], message.at);
   }
   if (message?.type === 'PROFILE_SEEN' && message.linkedinUrl && message.photoUrl) {
     void profileSeen(message.linkedinUrl, message.photoUrl).catch(() => undefined);

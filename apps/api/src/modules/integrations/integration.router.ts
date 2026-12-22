@@ -736,15 +736,15 @@ export default async function integrationRouter(fastify: FastifyInstance) {
     },
   });
 
-  // POST /blue/contact - Invitation ou message LinkedIn envoyé, vu par l'extension Chrome
+  // POST /blue/contact - Invitation ou message LinkedIn envoyé, ou réponse reçue, vus par l'extension Chrome
   fastify.post('/blue/contact', {
-    schema: { description: 'Signaler une prise de contact LinkedIn à Blue', tags: ['Integrations - Blue'] },
+    schema: { description: 'Signaler à Blue une prise de contact ou une réponse LinkedIn', tags: ['Integrations - Blue'] },
     preHandler: [authenticate],
     handler: async (request) => {
-      const { linkedinIds, at } = z.object({ linkedinIds: z.array(z.string().trim().min(2).max(300)).min(1).max(5), at: z.coerce.date().optional() }).parse(request.body);
+      const { kind, linkedinIds, at } = z.object({ kind: z.literal('replied').optional(), linkedinIds: z.array(z.string().trim().min(2).max(300)).min(1).max(5), at: z.coerce.date().optional() }).parse(request.body);
       const now = new Date();
       const user = await prisma.user.findUniqueOrThrow({ where: { id: request.userId }, select: { email: true } });
-      return blueService.pushContacts([{ userEmail: user.email, at: (at && at < now ? at : now).toISOString(), linkedinIds }]);
+      return blueService.pushContacts([{ ...(kind ? { kind } : {}), userEmail: user.email, at: (at && at < now ? at : now).toISOString(), linkedinIds }]);
     },
   });
 

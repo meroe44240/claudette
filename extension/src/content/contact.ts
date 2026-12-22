@@ -2,6 +2,8 @@
 // Au clic (ou à la touche Entrée), on retient la personne visée. Quand LinkedIn confirme l'envoi
 // (vu par le service worker), on transmet seulement son identifiant. Si on n'est pas sûr de la
 // personne (conversation de groupe, page inconnue), on ne transmet rien.
+// Quand une conversation est ouverte et que l'autre personne a répondu, on transmet son identifiant
+// et la date de sa réponse. Le texte des messages n'est jamais lu.
 
 (() => {
   type Target = { ids: string[]; at: number };
@@ -63,6 +65,36 @@
     const header = convo.querySelector('[class*="bubble-header"], header')?.textContent?.toLowerCase() ?? '';
     return page && header.includes(page.name) ? [page.slug] : [];
   }
+
+  /** Date d'un message, écrite dans son identifiant : elle ne dépend pas de la langue de la page. */
+  function sentAt(item: Element): number {
+    const urn = item.getAttribute('data-event-urn') ?? item.closest('[data-event-urn]')?.getAttribute('data-event-urn');
+    const code = urn?.match(/,2-([\w+/-]{20})/)?.[1];
+    if (!code) return 0;
+    try { return Number(atob(code.replace(/-/g, '+').replace(/_/g, '/')).match(/^\d{13}/)?.[0] ?? 0); } catch { return 0; }
+  }
+
+  const REPLY_MAX_AGE = 30 * 24 * 3600 * 1000;
+  const reported = new Map<string, number>();
+
+  function reportReplies(): void {
+    if (document.visibilityState !== 'visible') return;
+    const roots: ParentNode[] = [document];
+    const outlet = document.querySelector('#interop-outlet')?.shadowRoot;
+    if (outlet) roots.push(outlet);
+    const convos = new Set(roots.flatMap((r) => [...r.querySelectorAll('.msg-s-event-listitem--other')])
+      .map((el) => el.closest('.msg-convo-wrapper, .msg-overlay-conversation-bubble, .msg-thread')).filter((x): x is Element => !!x));
+    for (const convo of convos) {
+      const received = [...convo.querySelectorAll('.msg-s-event-listitem--other')];
+      const who = uniq(received.flatMap((el) => links(el)));
+      if (who.length !== 1) continue; // groupe ou personne inconnue
+      const at = Math.max(...received.map(sentAt));
+      if (at <= (reported.get(who[0]) ?? 0) || Date.now() - at > REPLY_MAX_AGE) continue;
+      reported.set(who[0], at);
+      chrome.runtime.sendMessage({ type: 'LINKEDIN_REPLY', linkedinIds: who, at }).catch(() => undefined);
+    }
+  }
+  setInterval(() => { try { reportReplies(); } catch { /* page en cours de changement */ } }, 3000);
 
   const elements = (e: Event) => e.composedPath().filter((x): x is Element => x instanceof Element);
   const target = (ids: string[]): Target | null => (ids.length ? { ids, at: Date.now() } : null);
