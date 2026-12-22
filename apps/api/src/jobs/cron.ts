@@ -408,12 +408,12 @@ export function startCronJobs(): void {
   const alloSyncInterval = setInterval(runAlloSync, 10 * 60 * 1000);
   intervals.push(alloSyncInterval);
 
-  // Blue : mails, appels et SMS envoyés → profils « Contacted » dans les shortlists, toutes les 10 minutes
+  // Blue : mails, appels et SMS → profils « Contacted » (envoyés) ou « Replied » (reçus) dans les shortlists, toutes les 10 minutes
   const blueContactsInterval = setInterval(async () => {
     try {
       const { pushRecentContacts } = await import('../modules/integrations/blue.service.js');
       const { updated } = await pushRecentContacts();
-      if (updated) console.log(`[Cron] Blue : ${updated} profil(s) contacté(s)`);
+      if (updated) console.log(`[Cron] Blue : ${updated} profil(s) mis à jour`);
     } catch (err) {
       console.error('[Cron] Blue contacts:', (err as Error).message);
     }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { contactsFromActivities, getMandatBlueActivity, pushContacts } from './blue.service.js';
+import { contactsFromActivities, contactsFromSms, getMandatBlueActivity, pushContacts } from './blue.service.js';
 
 const total = { found: 5, viewed: 3, shortlisted: 2, contacted: 2, replied: 1, interested: 1, inPropium: 0 };
 
@@ -26,14 +26,16 @@ describe('prises de contact pour Blue', () => {
   const user = { email: 'lea@humanup.io' };
   const createdAt = new Date('2026-12-22T10:00:00Z');
   const at = createdAt.toISOString();
+  const out = { direction: 'SORTANT', titre: null };
+  const back = { direction: 'ENTRANT', titre: null };
   const fiche = { id: 'c1', email: 'Ana@Mail.com', telephone: '06 12 34 56 78' };
 
   it('garde le destinataire des mails et le numéro des appels et SMS', () => {
     const r = contactsFromActivities([
-      { type: 'EMAIL', entiteId: 'c1', createdAt, user, metadata: { to: ['ana@mail.com'] } },
-      { type: 'EMAIL', entiteId: null, createdAt, user, metadata: { to: 'Bob <bob@x.io>, eve@x.io' } },
-      { type: 'APPEL', entiteId: 'c1', createdAt, user, metadata: { to: '+33612345678' } },
-      { type: 'NOTE', entiteId: 'c1', createdAt, user, metadata: { channel: 'SMS', to: '+33612345678' } },
+      { ...out, type: 'EMAIL', entiteId: 'c1', createdAt, user, metadata: { to: ['ana@mail.com'] } },
+      { ...out, type: 'EMAIL', entiteId: null, createdAt, user, metadata: { to: 'Bob <bob@x.io>, eve@x.io' } },
+      { ...out, type: 'APPEL', entiteId: 'c1', createdAt, user, metadata: { to: '+33612345678' } },
+      { ...out, type: 'NOTE', entiteId: 'c1', createdAt, user, metadata: { channel: 'SMS', to: '+33612345678' } },
     ], [fiche]);
     expect(r).toEqual([
       { userEmail: user.email, at, emails: ['ana@mail.com'], candidateId: 'c1' },
@@ -45,12 +47,31 @@ describe('prises de contact pour Blue', () => {
 
   it("n'y met ni le CV envoyé au client, ni une note, ni une activité sans auteur", () => {
     expect(contactsFromActivities([
-      { type: 'EMAIL', entiteId: 'c1', createdAt, user, metadata: { push: true, cvSend: {} } },
-      { type: 'NOTE', entiteId: 'c1', createdAt, user, metadata: {} },
-      { type: 'APPEL', entiteId: 'c1', createdAt, user: null, metadata: {} },
+      { ...out, type: 'EMAIL', entiteId: 'c1', createdAt, user, metadata: { push: true, cvSend: {} } },
+      { ...out, type: 'NOTE', entiteId: 'c1', createdAt, user, metadata: {} },
+      { ...out, type: 'APPEL', entiteId: 'c1', createdAt, user: null, metadata: {} },
     ], [fiche])).toEqual([]);
-    const [mail] = contactsFromActivities([{ type: 'EMAIL', entiteId: 'c1', createdAt, user, metadata: { to: ['client@corp.com'] } }], [fiche]);
+    const [mail] = contactsFromActivities([{ ...out, type: 'EMAIL', entiteId: 'c1', createdAt, user, metadata: { to: ['client@corp.com'] } }], [fiche]);
     expect(mail!.candidateId).toBeUndefined();
+  });
+
+  it('mail, appel ou SMS reçu : une réponse, sauf les messages d’absence', () => {
+    expect(contactsFromActivities([
+      { ...back, type: 'EMAIL', entiteId: 'c1', createdAt, user, metadata: { from: 'Ana <ana@mail.com>', to: ['lea@humanup.io'] } },
+      { ...back, titre: 'Email reçu : Réponse automatique : poste', type: 'EMAIL', entiteId: 'c1', createdAt, user, metadata: { from: 'ana@mail.com' } },
+      { ...back, type: 'APPEL', entiteId: null, createdAt, user, metadata: { from: '+33612345678', to: '+33757000000', unidentifiedPhone: '+33612345678' } },
+    ], [fiche])).toEqual([
+      { kind: 'replied', userEmail: user.email, at, emails: ['ana@mail.com'], candidateId: 'c1' },
+      { kind: 'replied', userEmail: user.email, at, phones: ['+33612345678', '+33612345678'] },
+    ]);
+    expect(contactsFromSms([
+      { type: 'SMS', message_type: 'SMS', direction: 'INBOUND', contact_number: '+33612345678', date: at, user: { email: 'max@humanup.io' } },
+      { type: 'SMS', message_type: 'SMS', direction: 'OUTBOUND', contact_number: '+33612345678', date: at, user: null },
+      { type: 'SMS', message_type: 'FAX', direction: 'INBOUND', contact_number: '+33612345678', date: at },
+    ], user.email)).toEqual([
+      { kind: 'replied', userEmail: 'max@humanup.io', at, phones: ['+33612345678'] },
+      { userEmail: user.email, at, phones: ['+33612345678'] },
+    ]);
   });
 
   it('envoie à Blue, et rien si la liste est vide', async () => {
