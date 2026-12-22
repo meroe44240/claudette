@@ -366,6 +366,10 @@ model Mandat {
 
   dealsPerdus DealPerdu[]
 
+  // Index créés par les migrations binôme (filtres « mes mandats »).
+  @@index([sourceurId])
+  @@index([salesId])
+  @@index([recruteurId])
   @@map("mandats")
 }
 
