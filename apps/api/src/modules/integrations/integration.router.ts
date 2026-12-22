@@ -10,6 +10,7 @@ import * as gmailService from './gmail.service.js';
 import * as calendarService from './calendar.service.js';
 import * as emailAutoCreateService from './email-auto-create.service.js';
 import * as pappersService from './pappers.service.js';
+import * as blueService from './blue.service.js';
 
 // ─── ZOD SCHEMAS ────────────────────────────────────
 
@@ -732,6 +733,18 @@ export default async function integrationRouter(fastify: FastifyInstance) {
       if (siren) return pappersService.getBySiren(siren);
       if (siret) return pappersService.getBySiret(siret);
       throw new AppError(400, 'Paramètre siren ou siret requis');
+    },
+  });
+
+  // POST /blue/contact - Invitation ou message LinkedIn envoyé, vu par l'extension Chrome
+  fastify.post('/blue/contact', {
+    schema: { description: 'Signaler une prise de contact LinkedIn à Blue', tags: ['Integrations - Blue'] },
+    preHandler: [authenticate],
+    handler: async (request) => {
+      const { linkedinIds, at } = z.object({ linkedinIds: z.array(z.string().trim().min(2).max(300)).min(1).max(5), at: z.coerce.date().optional() }).parse(request.body);
+      const now = new Date();
+      const user = await prisma.user.findUniqueOrThrow({ where: { id: request.userId }, select: { email: true } });
+      return blueService.pushContacts([{ userEmail: user.email, at: (at && at < now ? at : now).toISOString(), linkedinIds }]);
     },
   });
 

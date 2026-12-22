@@ -36,16 +36,24 @@ async function post(path: string, body: unknown, token: string): Promise<Respons
 // Un même profil n'est envoyé qu'une fois par session du navigateur.
 const seen = new Set<string>();
 
-async function profileSeen(linkedinUrl: string, photoUrl: string): Promise<void> {
-  if (seen.has(linkedinUrl)) return;
+// Appel à l'ATS au nom de la personne connectée ; null si elle ne l'est pas.
+async function postAuth(path: string, body: unknown): Promise<{ res: Response; token: string } | null> {
   let token = (await storedToken()) ?? (await refreshToken());
-  if (!token) return; // pas connecté à l'ATS : on ne fait rien
-  let res = await post('/candidats/photo-linkedin', { linkedinUrl, photoUrl }, token);
+  if (!token) return null;
+  let res = await post(path, body, token);
   if (res.status === 401) {
     token = await refreshToken();
-    if (!token) return;
-    res = await post('/candidats/photo-linkedin', { linkedinUrl, photoUrl }, token);
+    if (!token) return null;
+    res = await post(path, body, token);
   }
+  return { res, token };
+}
+
+async function profileSeen(linkedinUrl: string, photoUrl: string): Promise<void> {
+  if (seen.has(linkedinUrl)) return;
+  const r = await postAuth('/candidats/photo-linkedin', { linkedinUrl, photoUrl });
+  if (!r) return; // pas connecté à l'ATS : on ne fait rien
+  const { res, token } = r;
   if (!res.ok) return;
   seen.add(linkedinUrl);
   // Le serveur n'a pas pu récupérer l'image : on l'envoie depuis le navigateur.
@@ -63,7 +71,50 @@ async function uploadPhoto(candidatId: string, photoUrl: string, token: string):
   await fetch(`${API_BASE_URL}/candidats/${candidatId}/photo`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd });
 }
 
-chrome.runtime.onMessage.addListener((message: { type?: string; linkedinUrl?: string; photoUrl?: string }) => {
+// ─── Prises de contact LinkedIn ─────────────────────────────
+// LinkedIn accepte une invitation ou un message → le content script dit à qui → l'ATS prévient Blue,
+// qui passe le profil en « Contacted ». On ne regarde que l'adresse et le résultat de l'envoi, jamais le contenu.
+
+type Contact = { linkedinIds: string[]; at: string };
+const QUEUE_MAX_AGE = 7 * 24 * 3600 * 1000;
+
+const isInvite = (url: string) =>
+  /voyagerRelationshipsDashMemberRelationships\?.*action=verifyQuotaAndCreate/.test(url) || /sduiid=[\w.]*addaAddConnection/i.test(url);
+const isMessage = (url: string) => /voyagerMessagingDashMessengerMessages\?.*action=createMessage/.test(url);
+
+chrome.webRequest.onCompleted.addListener(
+  (d) => {
+    if (d.method !== 'POST' || d.tabId < 0 || d.statusCode < 200 || d.statusCode >= 300) return;
+    const kind = isInvite(d.url) ? 'invite' : isMessage(d.url) ? 'message' : null;
+    if (kind) chrome.tabs.sendMessage(d.tabId, { type: 'LINKEDIN_SENT', kind }).catch(() => undefined);
+  },
+  { urls: ['https://www.linkedin.com/voyager/api/*', 'https://www.linkedin.com/flagship-web/*'] },
+);
+
+// File d'attente : rien n'est perdu si la personne n'est pas connectée à l'ATS ou si le réseau coupe.
+let flushing: Promise<void> = Promise.resolve();
+function flushContacts(add?: Contact): Promise<void> {
+  flushing = flushing.then(async () => {
+    const s = await chrome.storage.local.get('blueContacts');
+    let queue = [...((s.blueContacts as Contact[]) ?? []), ...(add ? [add] : [])]
+      .filter((c) => Date.now() - Date.parse(c.at) < QUEUE_MAX_AGE);
+    await chrome.storage.local.set({ blueContacts: queue });
+    while (queue.length) {
+      const r = await postAuth('/integrations/blue/contact', queue[0]);
+      // 400 : demande refusée pour de bon, la renvoyer n'y changerait rien
+      if (!r || (!r.res.ok && r.res.status !== 400)) return;
+      queue = queue.slice(1);
+      await chrome.storage.local.set({ blueContacts: queue });
+    }
+  }).catch(() => undefined);
+  return flushing;
+}
+chrome.runtime.onStartup.addListener(() => void flushContacts());
+
+chrome.runtime.onMessage.addListener((message: { type?: string; linkedinUrl?: string; photoUrl?: string; linkedinIds?: string[] }) => {
+  if (message?.type === 'LINKEDIN_CONTACT' && message.linkedinIds?.length) {
+    void flushContacts({ linkedinIds: message.linkedinIds, at: new Date().toISOString() });
+  }
   if (message?.type === 'PROFILE_SEEN' && message.linkedinUrl && message.photoUrl) {
     void profileSeen(message.linkedinUrl, message.photoUrl).catch(() => undefined);
   }
